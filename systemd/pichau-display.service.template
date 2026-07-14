@@ -1,0 +1,11 @@
+[Unit]
+Description=Pichau Aqua 240X pump display driver (sends CPU/GPU stats)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/env python3 __DRIVER_PATH__
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

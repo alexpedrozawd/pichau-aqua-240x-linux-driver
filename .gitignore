@@ -1,0 +1,18 @@
+# Never commit the proprietary Windows installer or anything extracted from
+# it -- this repo only contains protocol *knowledge*, not the original
+# copyrighted binaries.
+PCH-AQAX.zip
+extracted/
+*.exe
+*.dll
+
+# Python
+__pycache__/
+*.pyc
+
+# Ghidra project artifacts, if reverse-engineering is redone in-tree
+*.gpr
+*.rep/
+
+# Claude Code local project settings (not part of the driver)
+.claude/
