@@ -19,7 +19,9 @@ This script:
     (amdgpu sysfs). If neither is available, GPU fields are sent as 0 rather
     than crashing -- the pump display just won't show a meaningful GPU number.
   - Sends an update once a second, matching the interval used by the
-    original Windows app (found in the decompiled binary).
+    original Windows app (found in the decompiled binary). GPU reads are
+    cached for a couple of seconds internally, since querying nvidia-smi is
+    a subprocess call and doesn't need to happen every single tick.
 
 No proprietary code, binaries, or copyrighted material from the original
 Windows application is included in this project -- only the protocol
@@ -39,6 +41,8 @@ PID = 0x484A
 
 FRAME_LEN = 23
 XOR_KEY = 0x02
+
+GPU_CACHE_SECONDS = 2.0  # how long a GPU read is reused before querying again
 
 
 def _clamp(value, lo, hi):
@@ -118,7 +122,8 @@ def find_hidraw():
 
 # --------------------------------------------------------------------------
 # CPU sensors (vendor-agnostic: Intel coretemp, AMD k10temp/zenpower,
-# generic fallback)
+# generic fallback). These are all stateless, so they're plain functions
+# rather than methods.
 # --------------------------------------------------------------------------
 
 _CPU_HWMON_CANDIDATES = (
@@ -196,30 +201,6 @@ def read_cpu_freq_mhz():
     return 0
 
 
-_cpu_util_state = {"prev": None}
-
-
-def read_cpu_util_percent():
-    try:
-        with open("/proc/stat") as f:
-            parts = f.readline().split()
-    except OSError:
-        return 0
-    vals = list(map(int, parts[1:]))
-    idle = vals[3] + vals[4]
-    total = sum(vals)
-    prev = _cpu_util_state["prev"]
-    _cpu_util_state["prev"] = (idle, total)
-    if prev is None:
-        return 0
-    prev_idle, prev_total = prev
-    d_total = total - prev_total
-    d_idle = idle - prev_idle
-    if d_total <= 0:
-        return 0
-    return int(100 * (d_total - d_idle) / d_total)
-
-
 def read_ram_usage_percent():
     meminfo = {}
     try:
@@ -237,10 +218,12 @@ def read_ram_usage_percent():
 
 
 # --------------------------------------------------------------------------
-# GPU sensors (NVIDIA via nvidia-smi, AMD via amdgpu sysfs)
+# GPU sensors (NVIDIA via nvidia-smi, AMD via amdgpu sysfs). Also stateless
+# on their own -- backend selection and caching live in SensorReader below.
 # --------------------------------------------------------------------------
 
-_gpu_backend_state = {"backend": None}
+_EMPTY_GPU_STATS = {"gpu_temp": 0, "gpu_util": 0, "gpu_freq": 0,
+                     "gpu_vram_used": 0, "gpu_vram_total": 0, "gpu_fan": 0}
 
 
 def _read_gpu_nvidia():
@@ -284,8 +267,7 @@ def _read_gpu_amd():
     card, hwmon = _find_amdgpu_hwmon()
     if not card:
         return None
-    result = {"gpu_temp": 0, "gpu_util": 0, "gpu_freq": 0,
-              "gpu_vram_used": 0, "gpu_vram_total": 0, "gpu_fan": 0}
+    result = dict(_EMPTY_GPU_STATS)
     try:
         with open(f"{hwmon}/temp1_input") as f:
             result["gpu_temp"] = int(f.read().strip()) // 1000
@@ -319,32 +301,92 @@ def _read_gpu_amd():
     return result
 
 
-def read_gpu_stats():
-    backend = _gpu_backend_state["backend"]
-    if backend in (None, "nvidia"):
-        stats = _read_gpu_nvidia()
-        if stats is not None:
-            _gpu_backend_state["backend"] = "nvidia"
-            return stats
-    if backend in (None, "amd"):
-        stats = _read_gpu_amd()
-        if stats is not None:
-            _gpu_backend_state["backend"] = "amd"
-            return stats
-    _gpu_backend_state["backend"] = "none"
-    return {"gpu_temp": 0, "gpu_util": 0, "gpu_freq": 0,
-            "gpu_vram_used": 0, "gpu_vram_total": 0, "gpu_fan": 0}
+class SensorReader:
+    """Holds the small bits of state that CPU/GPU reads need across calls:
+    the previous /proc/stat sample (for the CPU utilization delta) and a
+    cache of the last GPU read (so the 1-second display loop doesn't spawn
+    `nvidia-smi` on every single tick -- see GPU_CACHE_SECONDS).
+
+    Stateless reads (temperature, frequency, RAM) stay as plain module-level
+    functions above; only what actually needs to remember something between
+    calls lives here. Create one instance and reuse it for the life of the
+    process -- don't build a new one per iteration, or the utilization delta
+    and the GPU cache both reset every time.
+    """
+
+    def __init__(self, gpu_cache_seconds=GPU_CACHE_SECONDS):
+        self._cpu_util_prev = None
+        self._gpu_backend = None
+        self._gpu_cache = None
+        self._gpu_cache_at = None
+        self.gpu_cache_seconds = gpu_cache_seconds
+
+    def read_cpu_util_percent(self):
+        try:
+            with open("/proc/stat") as f:
+                parts = f.readline().split()
+        except OSError:
+            return 0
+        vals = list(map(int, parts[1:]))
+        idle = vals[3] + vals[4]
+        total = sum(vals)
+        prev = self._cpu_util_prev
+        self._cpu_util_prev = (idle, total)
+        if prev is None:
+            return 0
+        prev_idle, prev_total = prev
+        d_total = total - prev_total
+        d_idle = idle - prev_idle
+        if d_total <= 0:
+            return 0
+        return int(100 * (d_total - d_idle) / d_total)
+
+    def read_gpu_stats(self, now=None):
+        now = time.monotonic() if now is None else now
+        if self._gpu_cache is not None and (now - self._gpu_cache_at) < self.gpu_cache_seconds:
+            return self._gpu_cache
+        stats = self._read_gpu_uncached()
+        self._gpu_cache = stats
+        self._gpu_cache_at = now
+        return stats
+
+    def _read_gpu_uncached(self):
+        if self._gpu_backend in (None, "nvidia"):
+            stats = _read_gpu_nvidia()
+            if stats is not None:
+                self._gpu_backend = "nvidia"
+                return stats
+        if self._gpu_backend in (None, "amd"):
+            stats = _read_gpu_amd()
+            if stats is not None:
+                self._gpu_backend = "amd"
+                return stats
+        self._gpu_backend = "none"
+        return dict(_EMPTY_GPU_STATS)
 
 
 # --------------------------------------------------------------------------
 # Main loop
 # --------------------------------------------------------------------------
 
+def _open_serial(serial_module, port):
+    return serial_module.Serial(
+        port=port, baudrate=1000000,
+        bytesize=serial_module.EIGHTBITS, parity=serial_module.PARITY_NONE,
+        stopbits=serial_module.STOPBITS_ONE, xonxoff=False, rtscts=False, dsrdtr=False,
+        timeout=1,
+    )
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", help="force a specific device path (default: auto-detect by VID:PID)")
     ap.add_argument("--interval", type=float, default=1.0, help="seconds between updates (default: 1.0, matches the original app)")
     args = ap.parse_args()
+
+    if args.interval <= 0:
+        print("ERROR: --interval must be greater than 0.", file=sys.stderr)
+        sys.exit(1)
 
     try:
         import serial
@@ -358,22 +400,18 @@ def main():
         sys.exit(1)
 
     print(f"Opening {port} @ 1000000 baud...")
-    ser = serial.Serial(
-        port=port, baudrate=1000000,
-        bytesize=serial.EIGHTBITS, parity=serial.PARITY_NONE,
-        stopbits=serial.STOPBITS_ONE, xonxoff=False, rtscts=False, dsrdtr=False,
-        timeout=1,
-    )
+    ser = _open_serial(serial, port)
 
-    read_cpu_util_percent()  # discard first sample, needs a baseline delta
+    sensors = SensorReader()
+    sensors.read_cpu_util_percent()  # discard first sample, needs a baseline delta
     print("Driver running. Ctrl+C to stop.")
     try:
         while True:
             cpu_temp = read_cpu_temp()
             cpu_freq = read_cpu_freq_mhz()
-            cpu_util = read_cpu_util_percent()
+            cpu_util = sensors.read_cpu_util_percent()
             ram_usage = read_ram_usage_percent()
-            gpu = read_gpu_stats()
+            gpu = sensors.read_gpu_stats()
 
             frame = build_frame(
                 cpu_temp=cpu_temp, cpu_fan=0, cpu_util=cpu_util, cpu_freq=cpu_freq,
@@ -393,12 +431,7 @@ def main():
                     print("Device not found, retrying...", file=sys.stderr)
                     time.sleep(args.interval)
                     continue
-                ser = serial.Serial(
-                    port=new_port, baudrate=1000000,
-                    bytesize=serial.EIGHTBITS, parity=serial.PARITY_NONE,
-                    stopbits=serial.STOPBITS_ONE, xonxoff=False, rtscts=False, dsrdtr=False,
-                    timeout=1,
-                )
+                ser = _open_serial(serial, new_port)
                 continue
 
             print(f"\rCPU {cpu_temp}C {cpu_util}% {cpu_freq}MHz | "

@@ -1,5 +1,8 @@
 # pichau-aqua-240x-linux-driver
 
+[![CI](https://github.com/alexpedrozawd/pichau-aqua-240x-linux-driver/actions/workflows/ci.yml/badge.svg)](https://github.com/alexpedrozawd/pichau-aqua-240x-linux-driver/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 Unofficial Linux driver for the pump display of the **Pichau Aqua 240X** AIO liquid cooler.
 
 There is no official Linux driver for this device — the manufacturer only ships a Windows app
@@ -25,6 +28,22 @@ lsusb | grep -i 1a86
 If you get a line back, you're in business. If not, this driver won't help (but the
 [protocol write-up](docs/PROTOCOL.md) might still save you time if you're reverse-engineering a
 different device with the same chip family).
+
+## Tested on
+
+Being upfront about this rather than just claiming broad compatibility:
+
+| Component | Confirmed working | Implemented, not personally verified |
+|---|---|---|
+| Distro | Ubuntu 24.04 LTS | Debian, Mint, Pop!_OS, Fedora, RHEL/CentOS Stream, Arch, Manjaro, EndeavourOS, openSUSE, Alpine (any systemd-based distro `install.sh` detects a package manager for) |
+| CPU | Intel (via `coretemp`) | AMD (`k10temp`/`zenpower`) |
+| GPU | NVIDIA (`nvidia-smi`) | AMD (`amdgpu` sysfs) |
+
+The "not personally verified" column is written correctly to the best of the author's knowledge of
+how those systems work (matching real hwmon driver names, real package names per distro, etc.), and
+there's no known reason it wouldn't work — but it hasn't been run on that actual hardware/distro.
+**If you try it on something from that column, a report either way (worked / didn't work) in a
+GitHub issue is genuinely useful** — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## What it does
 
@@ -138,6 +157,23 @@ The main driver also runs standalone if you don't want the systemd service:
 ```bash
 python3 pichau_display_driver.py
 ```
+
+## Running the test suite
+
+```bash
+pip install pytest   # or: sudo apt install python3-pytest / equivalent for your distro
+python3 -m pytest tests/
+```
+
+The tests cover the frame-building/clamping logic and the stateful sensor reader, and don't need
+the pump display (or any particular hardware) to run. They're also run automatically on every push
+via [GitHub Actions](.github/workflows/ci.yml), alongside `shellcheck` on the installer scripts.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) — the most valuable thing right now is trying this on
+hardware/distros outside the "confirmed working" row in the table above and reporting back either
+way. Changes are tracked in [CHANGELOG.md](CHANGELOG.md).
 
 ## Troubleshooting
 

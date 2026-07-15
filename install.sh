@@ -21,6 +21,9 @@
 # Safe to re-run: every step is idempotent.
 
 set -euo pipefail
+shopt -s nullglob  # so `for dev in /dev/ttyACM* /dev/hidraw*` expands to nothing
+                    # (instead of the literal, non-existent pattern string) when
+                    # no matching device files exist yet
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL_DIR="$HOME/.local/share/pichau-aqua240x"

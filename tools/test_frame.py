@@ -8,65 +8,18 @@ for probing a different device that shares the same chip. See
 """
 
 import argparse
-import glob
 import os
-import struct
 import sys
 import time
 
-VID = 0x1A86
-PID = 0x484A
-
-
-def build_frame(cpu_temp, cpu_fan, cpu_util, cpu_freq,
-                 gpu_util, gpu_freq, gpu_vram_used, gpu_vram_total,
-                 gpu_fan, gpu_temp, ram_usage, connected=True):
-    """Build the 23-byte frame and apply the obfuscation XOR (bytes[2:] ^ 0x02)."""
-    frame = bytearray()
-    frame.append(0x74)                                   # [0] magic 't'
-    frame.append(1 if connected else 0)                   # [1] connected flag
-    frame.append(cpu_temp & 0xFF)                          # [2] CPU temp
-    frame += struct.pack(">H", cpu_fan & 0xFFFF)           # [3:5]
-    frame.append(cpu_util & 0xFF)                          # [5]
-    frame += struct.pack(">H", cpu_freq & 0xFFFF)          # [6:8]
-    frame.append(gpu_util & 0xFF)                          # [8]
-    frame += struct.pack(">H", gpu_freq & 0xFFFF)          # [9:11]
-    frame += struct.pack(">I", gpu_vram_used & 0xFFFFFFFF)     # [11:15]
-    frame += struct.pack(">I", gpu_vram_total & 0xFFFFFFFF)    # [15:19]
-    frame += struct.pack(">H", gpu_fan & 0xFFFF)           # [19:21]
-    frame.append(gpu_temp & 0xFF)                          # [21]
-    frame.append(ram_usage & 0xFF)                         # [22]
-
-    assert len(frame) == 23, f"frame should be 23 bytes, got {len(frame)}"
-
-    obf = bytearray(frame[:2])
-    for b in frame[2:]:
-        obf.append(b ^ 0x02)
-    return bytes(obf)
-
-
-def find_serial_port():
-    try:
-        from serial.tools import list_ports
-    except ImportError:
-        return None
-    for p in list_ports.comports():
-        if p.vid == VID and p.pid == PID:
-            return p.device
-    return None
-
-
-def find_hidraw():
-    for node in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
-        uevent_path = os.path.join(node, "device", "uevent")
-        try:
-            with open(uevent_path) as f:
-                content = f.read()
-        except OSError:
-            continue
-        if f"{VID:04x}".upper() in content.upper() and f"{PID:04x}".upper() in content.upper():
-            return f"/dev/{os.path.basename(node)}"
-    return None
+# Reuse the same build_frame()/device-discovery code the real driver uses,
+# instead of keeping a second copy here that could silently drift out of
+# sync with it (e.g. a protocol fix or the value-clamping logic added to
+# the main driver would otherwise never make it into this tool).
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from pichau_display_driver import (  # noqa: E402
+    VID, PID, build_frame, find_serial_port, find_hidraw,
+)
 
 
 def scan():

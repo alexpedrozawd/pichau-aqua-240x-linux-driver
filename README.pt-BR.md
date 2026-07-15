@@ -26,6 +26,22 @@ Se aparecer uma linha, você está com sorte. Se não aparecer, esse driver não
 [documento do protocolo](docs/PROTOCOL.md) ainda pode te economizar tempo se você estiver fazendo
 engenharia reversa de um dispositivo diferente com a mesma família de chip).
 
+## Testado em
+
+Sendo direto sobre isso em vez de só alegar compatibilidade ampla:
+
+| Componente | Confirmado funcionando | Implementado, não verificado pessoalmente |
+|---|---|---|
+| Distro | Ubuntu 24.04 LTS | Debian, Mint, Pop!_OS, Fedora, RHEL/CentOS Stream, Arch, Manjaro, EndeavourOS, openSUSE, Alpine (qualquer distro baseada em systemd em que o `install.sh` detecte um gerenciador de pacotes) |
+| CPU | Intel (via `coretemp`) | AMD (`k10temp`/`zenpower`) |
+| GPU | NVIDIA (`nvidia-smi`) | AMD (`amdgpu` via sysfs) |
+
+A coluna "não verificado pessoalmente" foi escrita corretamente até onde meu conhecimento de como
+esses sistemas funcionam alcança (nomes reais de driver hwmon, nomes reais de pacote por distro,
+etc.), e não há motivo conhecido pra não funcionar — mas nunca rodei nesse hardware/distro de
+verdade. **Se você testar em algo dessa coluna, um relato (funcionou / não funcionou) numa issue do
+GitHub é genuinamente útil** — ver [CONTRIBUTING.md](CONTRIBUTING.md) (em inglês).
+
 ## O que ele faz
 
 - Detecta o display automaticamente (por vendor/product ID USB, não por um caminho fixo de
@@ -142,6 +158,24 @@ O driver principal também roda sozinho se você não quiser o serviço systemd:
 ```bash
 python3 pichau_display_driver.py
 ```
+
+## Rodando a suíte de testes
+
+```bash
+pip install pytest   # ou: sudo apt install python3-pytest / equivalente pra sua distro
+python3 -m pytest tests/
+```
+
+Os testes cobrem a lógica de montagem/clamp do frame e o leitor de sensores com estado, e não
+precisam do display (nem de nenhum hardware específico) pra rodar. Também rodam automaticamente a
+cada push via [GitHub Actions](.github/workflows/ci.yml), junto com `shellcheck` nos scripts de
+instalação.
+
+## Contribuindo
+
+Ver [CONTRIBUTING.md](CONTRIBUTING.md) (em inglês) — a coisa mais valiosa agora é testar em
+hardware/distro fora da linha "confirmado funcionando" da tabela acima e reportar de volta, dando
+certo ou não. Mudanças são registradas em [CHANGELOG.md](CHANGELOG.md).
 
 ## Resolução de problemas
 
