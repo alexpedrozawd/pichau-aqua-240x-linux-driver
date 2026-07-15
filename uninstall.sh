@@ -39,6 +39,6 @@ if [ -f "$UDEV_RULE_PATH" ]; then
   sudo udevadm control --reload-rules
 fi
 
-log "Uninstall complete. The pump display will keep showing whatever it last"
-log "received until you unplug and replug the cable (it goes blank on"
-log "disconnect, same as when the driver stops)."
+log "Uninstall complete. The pump display will go blank shortly after the"
+log "driver's serial connection closes -- that's expected firmware behavior,"
+log "not a sign anything went wrong."

@@ -41,25 +41,44 @@ FRAME_LEN = 23
 XOR_KEY = 0x02
 
 
+def _clamp(value, lo, hi):
+    """Clamp a sensor reading into a valid range instead of letting an
+    out-of-range value (e.g. a negative temperature from a flaky sensor)
+    silently wrap around when packed into an unsigned field."""
+    return max(lo, min(hi, int(value)))
+
+
 def build_frame(cpu_temp, cpu_fan, cpu_util, cpu_freq,
                  gpu_util, gpu_freq, gpu_vram_used, gpu_vram_total,
                  gpu_fan, gpu_temp, ram_usage, connected=True):
     """Build the 23-byte frame and apply the obfuscation XOR, matching the
     protocol reconstructed from the original Windows app's binary."""
+    cpu_temp = _clamp(cpu_temp, 0, 0xFF)
+    cpu_fan = _clamp(cpu_fan, 0, 0xFFFF)
+    cpu_util = _clamp(cpu_util, 0, 100)
+    cpu_freq = _clamp(cpu_freq, 0, 0xFFFF)
+    gpu_util = _clamp(gpu_util, 0, 100)
+    gpu_freq = _clamp(gpu_freq, 0, 0xFFFF)
+    gpu_vram_used = _clamp(gpu_vram_used, 0, 0xFFFFFFFF)
+    gpu_vram_total = _clamp(gpu_vram_total, 0, 0xFFFFFFFF)
+    gpu_fan = _clamp(gpu_fan, 0, 0xFFFF)
+    gpu_temp = _clamp(gpu_temp, 0, 0xFF)
+    ram_usage = _clamp(ram_usage, 0, 100)
+
     frame = bytearray()
-    frame.append(0x74)                                  # [0] magic 't'
-    frame.append(1 if connected else 0)                  # [1] connected flag
-    frame.append(cpu_temp & 0xFF)                         # [2] CPU temp (C)
-    frame += struct.pack(">H", cpu_fan & 0xFFFF)          # [3:5] CPU fan RPM
-    frame.append(cpu_util & 0xFF)                         # [5] CPU util %
-    frame += struct.pack(">H", cpu_freq & 0xFFFF)         # [6:8] CPU freq MHz
-    frame.append(gpu_util & 0xFF)                         # [8] GPU util %
-    frame += struct.pack(">H", gpu_freq & 0xFFFF)         # [9:11] GPU freq MHz
-    frame += struct.pack(">I", gpu_vram_used & 0xFFFFFFFF)    # [11:15]
-    frame += struct.pack(">I", gpu_vram_total & 0xFFFFFFFF)   # [15:19]
-    frame += struct.pack(">H", gpu_fan & 0xFFFF)          # [19:21] GPU fan RPM
-    frame.append(gpu_temp & 0xFF)                         # [21] GPU temp (C)
-    frame.append(ram_usage & 0xFF)                        # [22] RAM usage %
+    frame.append(0x74)                          # [0] magic 't'
+    frame.append(1 if connected else 0)          # [1] connected flag
+    frame.append(cpu_temp)                       # [2] CPU temp (C)
+    frame += struct.pack(">H", cpu_fan)          # [3:5] CPU fan RPM
+    frame.append(cpu_util)                       # [5] CPU util %
+    frame += struct.pack(">H", cpu_freq)         # [6:8] CPU freq MHz
+    frame.append(gpu_util)                       # [8] GPU util %
+    frame += struct.pack(">H", gpu_freq)         # [9:11] GPU freq MHz
+    frame += struct.pack(">I", gpu_vram_used)    # [11:15]
+    frame += struct.pack(">I", gpu_vram_total)   # [15:19]
+    frame += struct.pack(">H", gpu_fan)          # [19:21] GPU fan RPM
+    frame.append(gpu_temp)                       # [21] GPU temp (C)
+    frame.append(ram_usage)                      # [22] RAM usage %
 
     assert len(frame) == FRAME_LEN
 
@@ -109,7 +128,10 @@ _CPU_HWMON_CANDIDATES = (
 )
 
 
-def _read_hwmon_temp(preferred_names):
+def _read_cpu_hwmon_temp():
+    """Look for a CPU temperature sensor among the known vendor-specific
+    hwmon drivers (see _CPU_HWMON_CANDIDATES). Returns None if none match,
+    so the caller can fall back to a generic sensor."""
     for hw in glob.glob("/sys/class/hwmon/hwmon*"):
         try:
             with open(f"{hw}/name") as f:
@@ -143,7 +165,7 @@ def _read_hwmon_temp(preferred_names):
 
 
 def read_cpu_temp():
-    temp = _read_hwmon_temp(_CPU_HWMON_CANDIDATES)
+    temp = _read_cpu_hwmon_temp()
     if temp is not None:
         return temp
     # Last-resort fallback: acpitz (present on virtually every x86 board,
@@ -275,6 +297,9 @@ def _read_gpu_amd():
     except (OSError, ValueError):
         pass
     try:
+        # Not all amdgpu kernel versions expose freq1_input (some only
+        # expose the text-based pp_dpm_sclk table); when it's missing this
+        # silently stays 0 rather than failing the whole GPU read.
         with open(f"{hwmon}/freq1_input") as f:
             result["gpu_freq"] = int(f.read().strip()) // 1_000_000
     except (OSError, ValueError):

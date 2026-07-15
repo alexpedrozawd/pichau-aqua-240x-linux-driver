@@ -72,6 +72,7 @@ install_pkgs() {
     pacman)  sudo pacman -Sy --needed --noconfirm "$@" ;;
     zypper)  sudo zypper --non-interactive install "$@" ;;
     apk)     sudo apk add --no-cache "$@" ;;
+    *) warn "No known package manager, can't install: $*"; return 1 ;;
   esac
 }
 
@@ -85,6 +86,11 @@ if ! command -v python3 >/dev/null 2>&1; then
     apk)     install_pkgs python3 py3-pip ;;
     *) err "No package manager available to install python3. Install it manually."; exit 1 ;;
   esac
+  if ! command -v python3 >/dev/null 2>&1; then
+    err "python3 still not found after attempting to install it. Please install"
+    err "it manually for your distro and re-run this script."
+    exit 1
+  fi
 else
   log "python3 already installed ($(python3 --version))."
 fi
@@ -158,7 +164,11 @@ sed "s#__DRIVER_PATH__#$INSTALL_DIR/pichau_display_driver.py#" \
   "$REPO_DIR/systemd/pichau-display.service.template" > "$HOME/.config/systemd/user/$SERVICE_NAME"
 
 systemctl --user daemon-reload
-systemctl --user enable --now "$SERVICE_NAME"
+systemctl --user enable "$SERVICE_NAME"
+# `restart` (not `start`) so re-running this script after an update actually
+# picks up the new driver code -- `enable --now` is a no-op on an already
+# running service and would silently keep the old process alive.
+systemctl --user restart "$SERVICE_NAME"
 
 log "Enabling linger (so the service survives reboots even without you logging in)..."
 sudo loginctl enable-linger "$USER"
