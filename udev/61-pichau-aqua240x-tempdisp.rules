@@ -1,4 +1,4 @@
 # Pichau Aqua 240X pump display (QinHeng/WCH "Temp-DISP" chip, 1a86:484a)
 # Installed automatically by install.sh -- kept here for reference / manual install.
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="484a", TAG+="uaccess"
-SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="484a", TAG+="uaccess", GROUP="dialout", MODE="0660"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="484a", TAG+="uaccess", MODE="0666"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="484a", TAG+="uaccess", GROUP="dialout", MODE="0666"

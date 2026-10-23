@@ -31,10 +31,29 @@ independent, from-scratch client.
 
 import argparse
 import glob
+import os
+from pathlib import Path
 import struct
 import subprocess
 import sys
 import time
+
+try:
+    import fcntl
+    import termios
+except ImportError:
+    fcntl = None
+    termios = None
+
+try:
+    import serial
+    try:
+        from serial.tools import list_ports
+    except ImportError:
+        list_ports = None
+except ImportError:
+    serial = None
+    list_ports = None
 
 VID = 0x1A86
 PID = 0x484A
@@ -97,13 +116,41 @@ def build_frame(cpu_temp, cpu_fan, cpu_util, cpu_freq,
 # --------------------------------------------------------------------------
 
 def find_serial_port():
+    """Find the serial device for the Pichau Aqua 240X pump display.
+    First tries pyserial's list_ports if installed, then falls back to
+    inspecting /sys/class/tty on Linux (zero external dependencies)."""
+    if list_ports is not None:
+        try:
+            for p in list_ports.comports():
+                if p.vid == VID and p.pid == PID:
+                    return p.device
+        except Exception:
+            pass
+
+    # Native /sys discovery for Linux (zero dependencies)
     try:
-        from serial.tools import list_ports
-    except ImportError:
-        return None
-    for p in list_ports.comports():
-        if p.vid == VID and p.pid == PID:
-            return p.device
+        tty_dir = Path("/sys/class/tty")
+        if tty_dir.is_dir():
+            for tty in sorted(tty_dir.glob("tty*")):
+                try:
+                    cur = tty.resolve()
+                    for _ in range(6):
+                        cur = cur.parent
+                        v_file = cur / "idVendor"
+                        p_file = cur / "idProduct"
+                        if v_file.exists() and p_file.exists():
+                            vid_val = int(v_file.read_text().strip(), 16)
+                            pid_val = int(p_file.read_text().strip(), 16)
+                            if vid_val == VID and pid_val == PID:
+                                dev_path = f"/dev/{tty.name}"
+                                if Path(dev_path).exists():
+                                    return dev_path
+                            break
+                except (OSError, ValueError):
+                    continue
+    except Exception:
+        pass
+
     return None
 
 
@@ -366,16 +413,93 @@ class SensorReader:
 
 
 # --------------------------------------------------------------------------
-# Main loop
+# Main loop and serial engine
 # --------------------------------------------------------------------------
 
+class RawSerialPort:
+    """Minimal POSIX serial port implementation using the standard library
+    (termios, fcntl, os). Eliminates the hard dependency on pyserial so the
+    driver survives OS updates, Python minor-version upgrades, and runs on
+    minimal/immutable distributions without package-management issues."""
+
+    def __init__(self, port, baudrate=1000000):
+        if termios is None or fcntl is None:
+            raise OSError("termios and fcntl are required for RawSerialPort (Linux/POSIX only)")
+        self.port = port
+        self.fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+            attrs = termios.tcgetattr(self.fd)
+            # raw input: disable break, CR/NL mapping, parity check, strip, software flow control
+            attrs[0] &= ~(termios.IGNBRK | termios.BRKINT | termios.PARMRK | termios.ISTRIP |
+                          termios.INLCR | termios.IGNCR | termios.ICRNL | termios.IXON | termios.IXOFF)
+            # raw output: disable post-processing
+            attrs[1] &= ~termios.OPOST
+            # 8N1, local, enable receiver, disable hardware flow control
+            attrs[2] &= ~(termios.CSIZE | termios.PARENB | termios.CSTOPB | getattr(termios, "CRTSCTS", 0))
+            attrs[2] |= (termios.CS8 | termios.CREAD | termios.CLOCAL)
+            # raw local: disable echo, canonical mode, signals, extended input processing
+            attrs[3] &= ~(termios.ECHO | termios.ECHONL | termios.ICANON | termios.ISIG | termios.IEXTEN)
+            # baud rate
+            speed = getattr(termios, f"B{baudrate}", getattr(termios, "B1000000", 1000000))
+            attrs[4] = speed  # ispeed
+            attrs[5] = speed  # ospeed
+            termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
+            # restore blocking mode for synchronous writes
+            flags = fcntl.fcntl(self.fd, fcntl.F_GETFL)
+            fcntl.fcntl(self.fd, fcntl.F_SETFL, flags & ~os.O_NONBLOCK)
+        except Exception:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+            self.fd = None
+            raise
+
+    def write(self, data):
+        if self.fd is None:
+            raise OSError("Port is closed")
+        total_sent = 0
+        while total_sent < len(data):
+            sent = os.write(self.fd, data[total_sent:])
+            if sent == 0:
+                raise OSError("write returned 0 bytes")
+            total_sent += sent
+        return total_sent
+
+    def flush(self):
+        if self.fd is not None:
+            try:
+                termios.tcdrain(self.fd)
+            except OSError:
+                pass
+
+    def close(self):
+        if self.fd is not None:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+            self.fd = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()
+
+
 def _open_serial(serial_module, port):
-    return serial_module.Serial(
-        port=port, baudrate=1000000,
-        bytesize=serial_module.EIGHTBITS, parity=serial_module.PARITY_NONE,
-        stopbits=serial_module.STOPBITS_ONE, xonxoff=False, rtscts=False, dsrdtr=False,
-        timeout=1,
-    )
+    if serial_module is not None:
+        try:
+            return serial_module.Serial(
+                port=port, baudrate=1000000,
+                bytesize=serial_module.EIGHTBITS, parity=serial_module.PARITY_NONE,
+                stopbits=serial_module.STOPBITS_ONE, xonxoff=False, rtscts=False, dsrdtr=False,
+                timeout=1,
+            )
+        except Exception:
+            pass
+    return RawSerialPort(port=port, baudrate=1000000)
 
 
 def main():
@@ -388,19 +512,25 @@ def main():
         print("ERROR: --interval must be greater than 0.", file=sys.stderr)
         sys.exit(1)
 
-    try:
-        import serial
-    except ImportError:
-        print("ERROR: pyserial is not installed. Run install.sh, or `pip3 install pyserial`.", file=sys.stderr)
-        sys.exit(1)
-
     port = args.port or find_serial_port()
-    if not port:
-        print("Device not found (VID:PID 1a86:484a). Is it plugged in?", file=sys.stderr)
-        sys.exit(1)
+    while not port:
+        print("Device not found (VID:PID 1a86:484a). Waiting for device...", file=sys.stderr)
+        time.sleep(2)
+        port = args.port or find_serial_port()
 
-    print(f"Opening {port} @ 1000000 baud...")
-    ser = _open_serial(serial, port)
+    ser = None
+    while ser is None:
+        try:
+            print(f"Opening {port} @ 1000000 baud...")
+            ser = _open_serial(serial, port)
+        except Exception as e:
+            print(f"Failed to open {port} ({e}), retrying in 2s...", file=sys.stderr)
+            time.sleep(2)
+            port = args.port or find_serial_port()
+            while not port:
+                print("Device not found (VID:PID 1a86:484a). Waiting for device...", file=sys.stderr)
+                time.sleep(2)
+                port = args.port or find_serial_port()
 
     sensors = SensorReader()
     sensors.read_cpu_util_percent()  # discard first sample, needs a baseline delta
@@ -424,14 +554,25 @@ def main():
                 ser.flush()
             except Exception as e:
                 print(f"\nWrite failed ({e}), reconnecting...", file=sys.stderr)
-                ser.close()
+                if ser is not None:
+                    try:
+                        ser.close()
+                    except Exception:
+                        pass
+                    ser = None
                 time.sleep(2)
-                new_port = args.port or find_serial_port()
-                if not new_port:
-                    print("Device not found, retrying...", file=sys.stderr)
-                    time.sleep(args.interval)
-                    continue
-                ser = _open_serial(serial, new_port)
+                while ser is None:
+                    new_port = args.port or find_serial_port()
+                    if not new_port:
+                        print("Device not found, retrying...", file=sys.stderr)
+                        time.sleep(args.interval)
+                        continue
+                    try:
+                        ser = _open_serial(serial, new_port)
+                    except Exception as open_err:
+                        print(f"Reopen failed ({open_err}), retrying...", file=sys.stderr)
+                        time.sleep(2)
+                        continue
                 continue
 
             print(f"\rCPU {cpu_temp}C {cpu_util}% {cpu_freq}MHz | "
@@ -441,7 +582,11 @@ def main():
     except KeyboardInterrupt:
         print("\nStopping (port will close, display should go blank -- that's expected).")
     finally:
-        ser.close()
+        if ser is not None:
+            try:
+                ser.close()
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":

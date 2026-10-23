@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from pichau_display_driver import (  # noqa: E402
     FRAME_LEN, XOR_KEY, _clamp, build_frame, SensorReader,
+    RawSerialPort, _open_serial, find_serial_port,
 )
 
 
@@ -191,3 +192,43 @@ def test_gpu_stats_are_refreshed_after_the_cache_window():
     reader.read_gpu_stats(now=100.0)  # long past the 2s window
 
     assert calls["n"] == 2
+
+
+# --------------------------------------------------------------------------
+# Serial engine and fallback tests
+# --------------------------------------------------------------------------
+
+def test_raw_serial_port_pty_roundtrip():
+    import pty
+    master, slave = pty.openpty()
+    try:
+        slave_name = os.ttyname(slave)
+        with RawSerialPort(slave_name, baudrate=1000000) as ser:
+            payload = b"\x74\x01\x28\x06"
+            n = ser.write(payload)
+            ser.flush()
+            assert n == len(payload)
+            received = os.read(master, 1024)
+            assert received == payload
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_open_serial_falls_back_to_raw_serial_port():
+    import pty
+    master, slave = pty.openpty()
+    try:
+        slave_name = os.ttyname(slave)
+        ser = _open_serial(None, slave_name)
+        assert isinstance(ser, RawSerialPort)
+        ser.close()
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_find_serial_port_returns_string_or_none():
+    res = find_serial_port()
+    assert res is None or isinstance(res, str)
+

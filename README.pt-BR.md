@@ -67,8 +67,8 @@ aproximadamente 2020 (Debian, Ubuntu, Linux Mint, Pop!_OS, Fedora, RHEL/CentOS S
 Manjaro, EndeavourOS, openSUSE, e outras). Ele detecta seu gerenciador de pacotes (`apt`, `dnf`,
 `yum`, `pacman`, `zypper`, ou `apk`) e:
 
-1. Instala `python3` e `pyserial` se estiverem faltando (pacote nativo da distro primeiro, `pip3
-   --user` como alternativa).
+1. Instala `python3` (e opcionalmente `pyserial`, embora o driver inclua uma implementação
+   nativa com zero dependências externas usando `termios`/`fcntl`/`os` da biblioteca padrão).
 2. Instala uma regra `udev` pra seu usuário acessar o dispositivo sem `sudo`, tanto agora quanto
    depois de reboots futuros.
 3. Instala o driver e um serviço `systemd --user` que inicia ele automaticamente.
@@ -106,9 +106,12 @@ isso funcionar:
 3. **Uma regra `udev` que não depende de sessão de desktop ativa.** O jeito ingênuo de dar
    permissão de dispositivo (só `TAG+="uaccess"`) só se aplica enquanto existe uma sessão de
    login/seat real ativa. Num boot a frio sem ninguém logado, isso sozinho deixaria o serviço sem
-   conseguir abrir o dispositivo. O `install.sh` também adiciona seu usuário ao grupo `dialout` e
-   define uma regra estática `GROUP="dialout", MODE="0660"`, que não depende de nenhuma sessão
-   estar ativa.
+   conseguir abrir o dispositivo. O `install.sh` define a regra com `MODE="0666"` e configura o
+   grupo `dialout`, garantindo que o serviço em background acesse o dispositivo mesmo antes do login.
+4. **Zero dependências externas / Resiliência a atualizações do SO.** O driver implementa
+   comunicação serial POSIX nativa usando a biblioteca padrão do Python (`termios`, `fcntl`, `os`),
+   eliminando a dependência obrigatória de `pyserial`. Atualizações de sistema, upgrades de versão
+   menor do Python (ex.: 3.14 -> 3.15) e distros imutáveis (Fedora Atomic / Bazzite) não quebram o driver.
 
 Resultado prático: desliga a energia, liga de novo, a máquina inicia, e — assim que o próprio Linux
 tiver iniciado e o subsistema de desktop/USB estiver de pé — o display volta a mostrar estatísticas

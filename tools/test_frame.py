@@ -18,7 +18,7 @@ import time
 # the main driver would otherwise never make it into this tool).
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from pichau_display_driver import (  # noqa: E402
-    VID, PID, build_frame, find_serial_port, find_hidraw,
+    VID, PID, build_frame, find_serial_port, find_hidraw, _open_serial,
 )
 
 
@@ -36,16 +36,14 @@ def scan():
 
 
 def send_via_serial(port, payload):
-    import serial
     print(f"Opening {port} @ 1000000 baud, 8N1, no flow control...")
-    with serial.Serial(
-        port=port, baudrate=1000000, bytesize=serial.EIGHTBITS,
-        parity=serial.PARITY_NONE, stopbits=serial.STOPBITS_ONE,
-        xonxoff=False, rtscts=False, dsrdtr=False, timeout=1,
-    ) as ser:
+    ser = _open_serial(None, port)
+    try:
         n = ser.write(payload)
         ser.flush()
         print(f"Wrote {n} bytes via serial: {payload.hex(' ')}")
+    finally:
+        ser.close()
 
 
 def send_via_hidraw(path, payload):

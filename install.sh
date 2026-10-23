@@ -9,10 +9,10 @@
 #
 # What it does, in order:
 #   1. Detect package manager and install: python3, python3-pip (if needed),
-#      a serial library (pyserial), and confirm systemd is present.
+#      and optionally pyserial (driver has built-in zero-dependency fallback).
 #   2. Install a udev rule so the device is accessible without root, both in
-#      the current session (immediate ACL) and after future reboots (group
-#      membership + udev tag).
+#      the current session (immediate ACL) and after future reboots/power outages
+#      (0666 mode + group membership + udev tag).
 #   3. Install the driver script and a systemd --user service that starts it
 #      automatically, restarts it if it crashes, and survives reboots and
 #      power outages (via `loginctl enable-linger`, so it runs even before
@@ -118,8 +118,7 @@ else
 fi
 
 if ! python3 -c "import serial" >/dev/null 2>&1; then
-  err "pyserial still not importable after install attempts. Aborting."
-  exit 1
+  log "pyserial not available; the driver will use its built-in zero-dependency standard library engine."
 fi
 
 # ---------------------------------------------------------------------------
@@ -130,8 +129,8 @@ log "Installing udev rule (needs sudo)..."
 sudo tee "$UDEV_RULE_PATH" > /dev/null <<EOF
 # Pichau Aqua 240X pump display (QinHeng/WCH "Temp-DISP" chip, ${VID}:${PID})
 # Installed by pichau-aqua-240x-linux-driver's install.sh
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="${VID}", ATTRS{idProduct}=="${PID}", TAG+="uaccess"
-SUBSYSTEM=="tty", ATTRS{idVendor}=="${VID}", ATTRS{idProduct}=="${PID}", TAG+="uaccess", GROUP="dialout", MODE="0660"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="${VID}", ATTRS{idProduct}=="${PID}", TAG+="uaccess", MODE="0666"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="${VID}", ATTRS{idProduct}=="${PID}", TAG+="uaccess", GROUP="dialout", MODE="0666"
 EOF
 
 sudo udevadm control --reload-rules
@@ -139,7 +138,7 @@ sudo udevadm trigger --action=add --subsystem-match=tty --subsystem-match=hidraw
 
 log "Adding $USER to the 'dialout' group (needed for the service to access the"
 log "device after a reboot with no one logged in -- e.g. after a power outage)..."
-sudo usermod -aG dialout "$USER"
+sudo usermod -aG dialout "$USER" 2>/dev/null || true
 
 # Grant immediate access for THIS session too (group membership above only
 # takes effect on next login), so the service can start right now without

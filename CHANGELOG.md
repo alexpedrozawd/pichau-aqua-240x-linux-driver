@@ -4,6 +4,19 @@ All notable changes to this project are documented here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/), versioning follows
 [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-10-22
+
+### Added
+- Native zero-dependency serial communication (`RawSerialPort`) using Python standard library (`termios`, `fcntl`, `os`), eliminating hard dependency on `pyserial`.
+- Native Linux device discovery via `/sys/class/tty` traversal for VID `0x1a86` / PID `0x484a` without requiring `pyserial`'s `list_ports`.
+- Startup device wait loop and robust reconnection handling in driver to survive boot delays, power outages, and physical USB reconnects without service crash loops.
+- `MODE="0666"` in udev rules to ensure reliable device access before user desktop login after cold reboots and power outages.
+- Unit tests for `RawSerialPort` and native port discovery.
+
+### Changed
+- `install.sh`: `pyserial` is now optional; installation continues gracefully with built-in standard library serial engine if package managers or pip are unavailable.
+- `systemd/pichau-display.service.template`: added `StartLimitIntervalSec=0` and tuned restart delay to 3 seconds for continuous recovery.
+
 ## [1.0.0] - 2026-07-14
 
 Initial public release.

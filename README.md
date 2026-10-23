@@ -69,8 +69,8 @@ cd pichau-aqua-240x-linux-driver
 Linux Mint, Pop!_OS, Fedora, RHEL/CentOS Stream, Arch, Manjaro, EndeavourOS, openSUSE, and others).
 It detects your package manager (`apt`, `dnf`, `yum`, `pacman`, `zypper`, or `apk`) and:
 
-1. Installs `python3` and `pyserial` if they're missing (native distro package first, `pip3
-   --user` as a fallback).
+1. Installs `python3` (and optionally `pyserial`, though the driver features a built-in
+   zero-dependency fallback using standard library `termios`/`fcntl`/`os`).
 2. Installs a `udev` rule so your user can access the device without `sudo`, both right now and
    after future reboots.
 3. Installs the driver and a `systemd --user` service that starts it automatically.
@@ -108,8 +108,12 @@ work:
 3. **A `udev` rule that doesn't depend on an active desktop session.** The naive way to grant device
    permissions (`TAG+="uaccess"` alone) only applies while a real login/seat session is active. On a
    cold boot with no one logged in, that alone would leave the service unable to open the device.
-   `install.sh` also adds your user to the `dialout` group and sets a static `GROUP="dialout",
-   MODE="0660"` rule, which doesn't depend on any session being active at all.
+   `install.sh` sets `MODE="0666"` and configures the `dialout` group, ensuring the device is
+   accessible by background user services even on cold boots before any interactive login.
+4. **Zero external dependencies / OS update resilience.** The driver includes a native POSIX serial
+   implementation using Python's standard library (`termios`, `fcntl`, `os`), eliminating hard
+   dependencies on `pyserial`. System updates, Python minor-version upgrades (e.g. 3.14 -> 3.15), and
+   immutable distributions (Fedora Atomic / Bazzite) will not break the driver or its background service.
 
 Net effect: unplug the power, plug it back in, the machine boots, and — once Linux itself has
 booted and the desktop/USB subsystem is up — the display starts showing real stats again with no
